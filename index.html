@@ -1,0 +1,1475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MateFish — the engine that wants to lose</title>
+<style>
+  :root {
+    --light: #e9e2cf; --dark: #9c8f6d; --bg: #16130d; --panel: #211d14;
+    --accent: #d9b64e; --text: #f3ecd8; --muted: #a89e83; --sel: #6fbf73;
+    --last: #cbb24a; --danger: #d9534f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: radial-gradient(circle at 50% -10%, #2a2417, var(--bg));
+    color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    padding: 24px 16px 40px;
+  }
+  h1 { margin: 0 0 2px; font-size: 30px; letter-spacing: .5px; }
+  h1 .fish { color: var(--accent); }
+  .tag { color: var(--muted); font-size: 14px; margin-bottom: 20px; text-align: center; max-width: 560px; line-height: 1.4; }
+  .layout { display: flex; gap: 24px; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+
+  #board {
+    width: 480px; height: 480px; display: grid;
+    grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr);
+    border: 6px solid #0c0a06; border-radius: 6px; box-shadow: 0 18px 50px rgba(0,0,0,.55);
+    user-select: none;
+  }
+  .sq { position: relative; display: flex; align-items: center; justify-content: center;
+        font-size: 46px; line-height: 1; cursor: pointer; }
+  .sq.light { background: var(--light); }
+  .sq.dark  { background: var(--dark); }
+  .sq.sel::after { content: ""; position: absolute; inset: 0; background: var(--sel); opacity: .45; }
+  .sq.last::after { content: ""; position: absolute; inset: 0; background: var(--last); opacity: .32; }
+  .sq.check::before { content: ""; position: absolute; inset: 0;
+        box-shadow: inset 0 0 0 4px var(--danger); border-radius: 2px; }
+  .dot { position: absolute; width: 30%; height: 30%; border-radius: 50%;
+         background: rgba(0,0,0,.32); pointer-events: none; }
+  .dot.cap { width: 82%; height: 82%; background: none; border-radius: 50%;
+             box-shadow: inset 0 0 0 5px rgba(0,0,0,.32); }
+  .piece { position: relative; z-index: 1; }
+  .piece.w { color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,.35), 0 0 2px rgba(0,0,0,.5); }
+  .piece.b { color: #1c1a14; text-shadow: 0 1px 0 rgba(255,255,255,.25); }
+
+  .panel { background: var(--panel); border: 1px solid #34301f; border-radius: 10px;
+           padding: 18px; width: 300px; }
+  .status { font-size: 15px; min-height: 44px; line-height: 1.35; margin-bottom: 12px; }
+  .status b { color: var(--accent); }
+  .status .win { color: var(--sel); font-weight: 700; }
+  .think { color: var(--accent); font-style: italic; }
+  .row { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  button {
+    background: #2f2a1b; color: var(--text); border: 1px solid #45402c;
+    padding: 9px 12px; border-radius: 7px; cursor: pointer; font-size: 13px; flex: 1;
+  }
+  button:hover { background: #3b3524; }
+  button.primary { background: var(--accent); color: #221c07; border-color: var(--accent); font-weight: 600; }
+  label { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  select { background: #2f2a1b; color: var(--text); border: 1px solid #45402c; border-radius: 6px; padding: 5px; }
+  .moves { margin-top: 12px; max-height: 190px; overflow-y: auto; font-family: ui-monospace, monospace;
+           font-size: 13px; color: var(--muted); border-top: 1px solid #34301f; padding-top: 10px; }
+  .moves span.mf { color: var(--accent); }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 14px; line-height: 1.5; }
+  .est { font-size: 12px; color: var(--muted); margin: -4px 0 12px; }
+  .est b { color: var(--accent); }
+</style>
+</head>
+<body>
+  <h1>Mate<span class="fish">Fish</span> 🐟</h1>
+  <div class="tag">
+    A chess engine with exactly one goal: <b>get itself checkmated as fast as
+    possible</b>. It doesn't just blunder — it searches for the move that
+    <i>forces</i> you to mate it, even while you try to avoid it. Your job: play
+    normal chess and try to <b>survive</b> without delivering mate.
+  </div>
+
+  <div class="layout">
+    <div id="board"></div>
+
+    <div class="panel">
+      <div class="status" id="status">You are <b>White</b>. Make a move — MateFish (Black) will fling itself at you.</div>
+
+      <div class="row">
+        <button class="primary" id="newgame">New game</button>
+        <button id="flip">Flip board</button>
+      </div>
+      <div class="row">
+        <button id="undo">Undo</button>
+        <button id="hint">Suicide hint</button>
+      </div>
+      <div class="row">
+        <button id="selfplay">▶ Watch one game</button>
+        <button id="stop" disabled>⏹ Stop</button>
+      </div>
+      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end">
+        <button id="selftest">🧪 Run self-test batch → report</button>
+        <button id="finishtest" disabled>⏹ Finish after this game</button>
+        <label style="flex:0 0 auto">games:
+          <input type="number" id="testgames" value="10" min="1" max="100" step="1" style="width:60px">
+        </label>
+      </div>
+      <div id="testestimate" class="est">Estimated time: —</div>
+
+      <label>Opponent (self-play &amp; self-test):
+        <select id="opponent">
+          <option value="zach" selected>MateFish vs Zach (never mates)</option>
+          <option value="aggressor">MateFish vs Aggressor (wants to win)</option>
+          <option value="mirror">MateFish vs MateFish</option>
+        </select>
+      </label>
+      <label>You play:
+        <select id="side">
+          <option value="w">White</option>
+          <option value="b">Black</option>
+        </select>
+      </label>
+      <label>Think time (per MateFish move):
+        <select id="thinktime">
+          <option value="80">Instant — 80ms</option>
+          <option value="250" selected>Fast — 250ms</option>
+          <option value="1000">Blitz — 1s</option>
+          <option value="3000">Rapid — 3s</option>
+          <option value="10000">Standard — 10s</option>
+        </select>
+      </label>
+
+      <div class="moves" id="moves"></div>
+
+      <div class="hint">
+        Tip: the fastest way to frustrate MateFish is to <i>refuse</i> to
+        checkmate it — take its hanging pieces, keep it alive, and steer toward
+        a draw. If you ever see "<b>selfmate in N</b>", it has found a forced
+        sequence and you can't avoid mating it.
+      </div>
+    </div>
+  </div>
+
+  <script>
+var Chess=function(r){var u="b",s="w",l=-1,_="p",A="n",S="b",m="r",y="q",p="k",t="pnbrqkPNBRQK",e="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",g=["1-0","0-1","1/2-1/2","*"],C={b:[16,32,17,15],w:[-16,-32,-17,-15]},T={n:[-18,-33,-31,-14,18,33,31,14],b:[-17,-15,17,15],r:[-16,1,16,-1],q:[-17,-16,-15,1,17,16,15,-1],k:[-17,-16,-15,1,17,16,15,-1]},c=[20,0,0,0,0,0,0,24,0,0,0,0,0,0,20,0,0,20,0,0,0,0,0,24,0,0,0,0,0,20,0,0,0,0,20,0,0,0,0,24,0,0,0,0,20,0,0,0,0,0,0,20,0,0,0,24,0,0,0,20,0,0,0,0,0,0,0,0,20,0,0,24,0,0,20,0,0,0,0,0,0,0,0,0,0,20,2,24,2,20,0,0,0,0,0,0,0,0,0,0,0,2,53,56,53,2,0,0,0,0,0,0,24,24,24,24,24,24,56,0,56,24,24,24,24,24,24,0,0,0,0,0,0,2,53,56,53,2,0,0,0,0,0,0,0,0,0,0,0,20,2,24,2,20,0,0,0,0,0,0,0,0,0,0,20,0,0,24,0,0,20,0,0,0,0,0,0,0,0,20,0,0,0,24,0,0,0,20,0,0,0,0,0,0,20,0,0,0,0,24,0,0,0,0,20,0,0,0,0,20,0,0,0,0,0,24,0,0,0,0,0,20,0,0,20,0,0,0,0,0,0,24,0,0,0,0,0,0,20],v=[17,0,0,0,0,0,0,16,0,0,0,0,0,0,15,0,0,17,0,0,0,0,0,16,0,0,0,0,0,15,0,0,0,0,17,0,0,0,0,16,0,0,0,0,15,0,0,0,0,0,0,17,0,0,0,16,0,0,0,15,0,0,0,0,0,0,0,0,17,0,0,16,0,0,15,0,0,0,0,0,0,0,0,0,0,17,0,16,0,15,0,0,0,0,0,0,0,0,0,0,0,0,17,16,15,0,0,0,0,0,0,0,1,1,1,1,1,1,1,0,-1,-1,-1,-1,-1,-1,-1,0,0,0,0,0,0,0,-15,-16,-17,0,0,0,0,0,0,0,0,0,0,0,0,-15,0,-16,0,-17,0,0,0,0,0,0,0,0,0,0,-15,0,0,-16,0,0,-17,0,0,0,0,0,0,0,0,-15,0,0,0,-16,0,0,0,-17,0,0,0,0,0,0,-15,0,0,0,0,-16,0,0,0,0,-17,0,0,0,0,-15,0,0,0,0,0,-16,0,0,0,0,0,-17,0,0,-15,0,0,0,0,0,0,-16,0,0,0,0,0,0,-17],h={p:0,n:1,b:2,r:3,q:4,k:5},o={NORMAL:"n",CAPTURE:"c",BIG_PAWN:"b",EP_CAPTURE:"e",PROMOTION:"p",KSIDE_CASTLE:"k",QSIDE_CASTLE:"q"},I={NORMAL:1,CAPTURE:2,BIG_PAWN:4,EP_CAPTURE:8,PROMOTION:16,KSIDE_CASTLE:32,QSIDE_CASTLE:64},P=7,w=6,L=1,R=0,N={a8:0,b8:1,c8:2,d8:3,e8:4,f8:5,g8:6,h8:7,a7:16,b7:17,c7:18,d7:19,e7:20,f7:21,g7:22,h7:23,a6:32,b6:33,c6:34,d6:35,e6:36,f6:37,g6:38,h6:39,a5:48,b5:49,c5:50,d5:51,e5:52,f5:53,g5:54,h5:55,a4:64,b4:65,c4:66,d4:67,e4:68,f4:69,g4:70,h4:71,a3:80,b3:81,c3:82,d3:83,e3:84,f3:85,g3:86,h3:87,a2:96,b2:97,c2:98,d2:99,e2:100,f2:101,g2:102,h2:103,a1:112,b1:113,c1:114,d1:115,e1:116,f1:117,g1:118,h1:119},E={w:[{square:N.a1,flag:I.QSIDE_CASTLE},{square:N.h1,flag:I.KSIDE_CASTLE}],b:[{square:N.a8,flag:I.QSIDE_CASTLE},{square:N.h8,flag:I.KSIDE_CASTLE}]},O=new Array(128),k={w:l,b:l},q=s,D={w:0,b:0},K=l,d=0,b=1,Q=[],U={};function x(r){void 0===r&&(r=!1),O=new Array(128),k={w:l,b:l},q=s,D={w:0,b:0},K=l,d=0,b=1,Q=[],r||(U={}),F(M())}function j(){B(e)}function B(r,e){void 0===e&&(e=!1);var n=r.split(/\s+/),t=n[0],o=0;if(!$(r).valid)return!1;x(e);for(var i=0;i<t.length;i++){var f=t.charAt(i);if("/"===f)o+=8;else if(-1!=="0123456789".indexOf(f))o+=parseInt(f,10);else{var a=f<"a"?s:u;W({type:f.toLowerCase(),color:a},fr(o)),o++}}return q=n[1],-1<n[2].indexOf("K")&&(D.w|=I.KSIDE_CASTLE),-1<n[2].indexOf("Q")&&(D.w|=I.QSIDE_CASTLE),-1<n[2].indexOf("k")&&(D.b|=I.KSIDE_CASTLE),-1<n[2].indexOf("q")&&(D.b|=I.QSIDE_CASTLE),K="-"===n[3]?l:N[n[3]],d=parseInt(n[4],10),b=parseInt(n[5],10),F(M()),!0}function $(r){var e="No errors.",n="FEN string must contain six space-delimited fields.",t="6th field (move number) must be a positive integer.",o="5th field (half move counter) must be a non-negative integer.",i="4th field (en-passant square) is invalid.",f="3rd field (castling availability) is invalid.",a="2nd field (side to move) is invalid.",l="1st field (piece positions) does not contain 8 '/'-delimited rows.",u="1st field (piece positions) is invalid [consecutive numbers].",s="1st field (piece positions) is invalid [invalid piece].",p="1st field (piece positions) is invalid [row too large].",c="Illegal en-passant square",v=r.split(/\s+/);if(6!==v.length)return{valid:!1,error_number:1,error:n};if(isNaN(v[5])||parseInt(v[5],10)<=0)return{valid:!1,error_number:2,error:t};if(isNaN(v[4])||parseInt(v[4],10)<0)return{valid:!1,error_number:3,error:o};if(!/^(-|[abcdefgh][36])$/.test(v[3]))return{valid:!1,error_number:4,error:i};if(!/^(KQ?k?q?|Qk?q?|kq?|q|-)$/.test(v[2]))return{valid:!1,error_number:5,error:f};if(!/^(w|b)$/.test(v[1]))return{valid:!1,error_number:6,error:a};var g=v[0].split("/");if(8!==g.length)return{valid:!1,error_number:7,error:l};for(var h=0;h<g.length;h++){for(var E=0,d=!1,b=0;b<g[h].length;b++)if(isNaN(g[h][b])){if(!/^[prnbqkPRNBQK]$/.test(g[h][b]))return{valid:!1,error_number:9,error:s};E+=1,d=!1}else{if(d)return{valid:!1,error_number:8,error:u};E+=parseInt(g[h][b],10),d=!0}if(8!==E)return{valid:!1,error_number:10,error:p}}return"3"==v[3][1]&&"w"==v[1]||"6"==v[3][1]&&"b"==v[1]?{valid:!1,error_number:11,error:c}:{valid:!0,error_number:0,error:e}}function M(){for(var r=0,e="",n=N.a8;n<=N.h1;n++){if(null==O[n])r++;else{0<r&&(e+=r,r=0);var t=O[n].color,o=O[n].type;e+=t===s?o.toUpperCase():o.toLowerCase()}n+1&136&&(0<r&&(e+=r),n!==N.h1&&(e+="/"),r=0,n+=8)}var i="";D[s]&I.KSIDE_CASTLE&&(i+="K"),D[s]&I.QSIDE_CASTLE&&(i+="Q"),D[u]&I.KSIDE_CASTLE&&(i+="k"),D[u]&I.QSIDE_CASTLE&&(i+="q"),i=i||"-";var f=K===l?"-":fr(K);return[e,q,i,f,d,b].join(" ")}function G(r){for(var e=0;e<r.length;e+=2)"string"==typeof r[e]&&"string"==typeof r[e+1]&&(U[r[e]]=r[e+1]);return U}function F(r){0<Q.length||(r!==e?(U.SetUp="1",U.FEN=r):(delete U.SetUp,delete U.FEN))}function i(r){var e=O[N[r]];return e?{type:e.type,color:e.color}:null}function W(r,e){if(!("type"in r&&"color"in r))return!1;if(-1===t.indexOf(r.type.toLowerCase()))return!1;if(!(e in N))return!1;var n=N[e];return(r.type!=p||k[r.color]==l||k[r.color]==n)&&(O[n]={type:r.type,color:r.color},r.type===p&&(k[r.color]=n),F(M()),!0)}function H(r,e,n,t,o){var i={color:q,from:e,to:n,flags:t,piece:r[e].type};return o&&(i.flags|=I.PROMOTION,i.promotion=o),r[n]?i.captured=r[n].type:t&I.EP_CAPTURE&&(i.captured=_),i}function Z(r){function e(r,e,n,t,o){if(r[n].type!==_||or(t)!==R&&or(t)!==P)e.push(H(r,n,t,o));else for(var i=[y,m,S,A],f=0,a=i.length;f<a;f++)e.push(H(r,n,t,o,i[f]))}var n=[],t=q,o=ar(t),i={b:L,w:w},f=N.a8,a=N.h1,l=!1,u=!(void 0!==r&&"legal"in r)||r.legal;if(void 0!==r&&"square"in r){if(!(r.square in N))return[];f=a=N[r.square],l=!0}for(var s=f;s<=a;s++)if(136&s)s+=7;else{var p=O[s];if(null!=p&&p.color===t)if(p.type===_){var c=s+C[t][0];if(null==O[c]){e(O,n,s,c,I.NORMAL);c=s+C[t][1];i[t]===or(s)&&null==O[c]&&e(O,n,s,c,I.BIG_PAWN)}for(v=2;v<4;v++){136&(c=s+C[t][v])||(null!=O[c]&&O[c].color===o?e(O,n,s,c,I.CAPTURE):c===K&&e(O,n,s,K,I.EP_CAPTURE))}}else for(var v=0,g=T[p.type].length;v<g;v++){var h=T[p.type][v];for(c=s;!(136&(c+=h));){if(null!=O[c]){if(O[c].color===t)break;e(O,n,s,c,I.CAPTURE);break}if(e(O,n,s,c,I.NORMAL),"n"===p.type||"k"===p.type)break}}}if(!l||a===k[t]){if(D[t]&I.KSIDE_CASTLE){var E=(d=k[t])+2;null!=O[d+1]||null!=O[E]||V(o,k[t])||V(o,d+1)||V(o,E)||e(O,n,k[t],E,I.KSIDE_CASTLE)}if(D[t]&I.QSIDE_CASTLE){var d;E=(d=k[t])-2;null!=O[d-1]||null!=O[d-2]||null!=O[d-3]||V(o,k[t])||V(o,d-1)||V(o,E)||e(O,n,k[t],E,I.QSIDE_CASTLE)}}if(!u)return n;var b=[];for(s=0,g=n.length;s<g;s++)er(n[s]),X(t)||b.push(n[s]),nr();return b}function z(r,e){var n="";if(r.flags&I.KSIDE_CASTLE)n="O-O";else if(r.flags&I.QSIDE_CASTLE)n="O-O-O";else{var t=function(r,e){for(var n=Z({legal:!e}),t=r.from,o=r.to,i=r.piece,f=0,a=0,l=0,u=0,s=n.length;u<s;u++){var p=n[u].from,c=n[u].to,v=n[u].piece;i===v&&t!==p&&o===c&&(f++,or(t)===or(p)&&a++,ir(t)===ir(p)&&l++)}if(0<f)return 0<a&&0<l?fr(t):0<l?fr(t).charAt(1):fr(t).charAt(0);return""}(r,e);r.piece!==_&&(n+=r.piece.toUpperCase()+t),r.flags&(I.CAPTURE|I.EP_CAPTURE)&&(r.piece===_&&(n+=fr(r.from)[0]),n+="x"),n+=fr(r.to),r.flags&I.PROMOTION&&(n+="="+r.promotion.toUpperCase())}return er(r),f()&&(a()?n+="#":n+="+"),nr(),n}function J(r){return r.replace(/=/,"").replace(/[+#]?[?!]*$/,"")}function V(r,e){for(var n=N.a8;n<=N.h1;n++)if(136&n)n+=7;else if(null!=O[n]&&O[n].color===r){var t=O[n],o=n-e,i=119+o;if(c[i]&1<<h[t.type]){if(t.type===_){if(0<o){if(t.color===s)return!0}else if(t.color===u)return!0;continue}if("n"===t.type||"k"===t.type)return!0;for(var f=v[i],a=n+f,l=!1;a!==e;){if(null!=O[a]){l=!0;break}a+=f}if(!l)return!0}}return!1}function X(r){return V(ar(r),k[r])}function f(){return X(q)}function a(){return f()&&0===Z().length}function n(){return!f()&&0===Z().length}function Y(){for(var r={},e=[],n=0,t=0,o=N.a8;o<=N.h1;o++)if(t=(t+1)%2,136&o)o+=7;else{var i=O[o];i&&(r[i.type]=i.type in r?r[i.type]+1:1,i.type===S&&e.push(t),n++)}if(2===n)return!0;if(3===n&&(1===r[S]||1===r[A]))return!0;if(n===r[S]+2){var f=0,a=e.length;for(o=0;o<a;o++)f+=e[o];if(0===f||f===a)return!0}return!1}function rr(){for(var r=[],e={},n=!1;;){var t=nr();if(!t)break;r.push(t)}for(;;){var o=M().split(" ").slice(0,4).join(" ");if(e[o]=o in e?e[o]+1:1,3<=e[o]&&(n=!0),!r.length)break;er(r.pop())}return n}function er(r){var e,n=q,t=ar(n);if(e=r,Q.push({move:e,kings:{b:k.b,w:k.w},turn:q,castling:{b:D.b,w:D.w},ep_square:K,half_moves:d,move_number:b}),O[r.to]=O[r.from],O[r.from]=null,r.flags&I.EP_CAPTURE&&(q===u?O[r.to-16]=null:O[r.to+16]=null),r.flags&I.PROMOTION&&(O[r.to]={type:r.promotion,color:n}),O[r.to].type===p){if(k[O[r.to].color]=r.to,r.flags&I.KSIDE_CASTLE){var o=r.to-1,i=r.to+1;O[o]=O[i],O[i]=null}else if(r.flags&I.QSIDE_CASTLE){o=r.to+1,i=r.to-2;O[o]=O[i],O[i]=null}D[n]=""}if(D[n])for(var f=0,a=E[n].length;f<a;f++)if(r.from===E[n][f].square&&D[n]&E[n][f].flag){D[n]^=E[n][f].flag;break}if(D[t])for(f=0,a=E[t].length;f<a;f++)if(r.to===E[t][f].square&&D[t]&E[t][f].flag){D[t]^=E[t][f].flag;break}K=r.flags&I.BIG_PAWN?"b"===q?r.to-16:r.to+16:l,r.piece===_||r.flags&(I.CAPTURE|I.EP_CAPTURE)?d=0:d++,q===u&&b++,q=ar(q)}function nr(){var r=Q.pop();if(null==r)return null;var e=r.move;k=r.kings,q=r.turn,D=r.castling,K=r.ep_square,d=r.half_moves,b=r.move_number;var n,t,o=q,i=ar(q);if(O[e.from]=O[e.to],O[e.from].type=e.piece,O[e.to]=null,e.flags&I.CAPTURE)O[e.to]={type:e.captured,color:i};else if(e.flags&I.EP_CAPTURE){var f;f=o===u?e.to-16:e.to+16,O[f]={type:_,color:i}}e.flags&(I.KSIDE_CASTLE|I.QSIDE_CASTLE)&&(e.flags&I.KSIDE_CASTLE?(n=e.to+1,t=e.to-1):e.flags&I.QSIDE_CASTLE&&(n=e.to-2,t=e.to+1),O[n]=O[t],O[t]=null);return e}function tr(r,e){var n=J(r);if(e){var t=n.match(/([pnbrqkPNBRQK])?([a-h][1-8])x?-?([a-h][1-8])([qrbnQRBN])?/);if(t)var o=t[1],i=t[2],f=t[3],a=t[4]}for(var l=Z(),u=0,s=l.length;u<s;u++){if(n===J(z(l[u]))||e&&n===J(z(l[u],!0)))return l[u];if(t&&(!o||o.toLowerCase()==l[u].piece)&&N[i]==l[u].from&&N[f]==l[u].to&&(!a||a.toLowerCase()==l[u].promotion))return l[u]}return null}function or(r){return r>>4}function ir(r){return 15&r}function fr(r){var e=ir(r),n=or(r);return"abcdefgh".substring(e,e+1)+"87654321".substring(n,n+1)}function ar(r){return r===s?u:s}function lr(r){var e=function r(e){var n=e instanceof Array?[]:{};for(var t in e)n[t]="object"==typeof t?r(e[t]):e[t];return n}(r);e.san=z(e,!1),e.to=fr(e.to),e.from=fr(e.from);var n="";for(var t in I)I[t]&e.flags&&(n+=o[t]);return e.flags=n,e}function ur(r){return r.replace(/^\s+|\s+$/g,"")}return B(void 0===r?e:r),{WHITE:s,BLACK:u,PAWN:_,KNIGHT:A,BISHOP:S,ROOK:m,QUEEN:y,KING:p,SQUARES:function(){for(var r=[],e=N.a8;e<=N.h1;e++)136&e?e+=7:r.push(fr(e));return r}(),FLAGS:o,load:function(r){return B(r)},reset:function(){return j()},moves:function(r){for(var e=Z(r),n=[],t=0,o=e.length;t<o;t++)void 0!==r&&"verbose"in r&&r.verbose?n.push(lr(e[t])):n.push(z(e[t],!1));return n},in_check:function(){return f()},in_checkmate:function(){return a()},in_stalemate:function(){return n()},in_draw:function(){return 100<=d||n()||Y()||rr()},insufficient_material:function(){return Y()},in_threefold_repetition:function(){return rr()},game_over:function(){return 100<=d||a()||n()||Y()||rr()},validate_fen:function(r){return $(r)},fen:function(){return M()},board:function(){for(var r=[],e=[],n=N.a8;n<=N.h1;n++)null==O[n]?e.push(null):e.push({type:O[n].type,color:O[n].color}),n+1&136&&(r.push(e),e=[],n+=8);return r},pgn:function(r){var e="object"==typeof r&&"string"==typeof r.newline_char?r.newline_char:"\n",n="object"==typeof r&&"number"==typeof r.max_width?r.max_width:0,t=[],o=!1;for(var i in U)t.push("["+i+' "'+U[i]+'"]'+e),o=!0;o&&Q.length&&t.push(e);for(var f=[];0<Q.length;)f.push(nr());for(var a=[],l="";0<f.length;){var u=f.pop();Q.length||"b"!==u.color?"w"===u.color&&(l.length&&a.push(l),l=b+"."):l=b+". ...",l=l+" "+z(u,!1),er(u)}if(l.length&&a.push(l),void 0!==U.Result&&a.push(U.Result),0===n)return t.join("")+a.join(" ");var s=0;for(i=0;i<a.length;i++)s+a[i].length>n&&0!==i?(" "===t[t.length-1]&&t.pop(),t.push(e),s=0):0!==i&&(t.push(" "),s++),t.push(a[i]),s+=a[i].length;return t.join("")},load_pgn:function(r,e){var n=void 0!==e&&"sloppy"in e&&e.sloppy;function l(r){return r.replace(/\\/g,"\\")}var t="object"==typeof e&&"string"==typeof e.newline_char?e.newline_char:"\r?\n",o=new RegExp("^(\\[((?:"+l(t)+")|.)*\\])(?:"+l(t)+"){2}"),i=o.test(r)?o.exec(r)[1]:"";j();var f=function(r,e){for(var n="object"==typeof e&&"string"==typeof e.newline_char?e.newline_char:"\r?\n",t={},o=r.split(new RegExp(l(n))),i="",f="",a=0;a<o.length;a++)i=o[a].replace(/^\[([A-Z][A-Za-z]*)\s.*\]$/,"$1"),f=o[a].replace(/^\[[A-Za-z]+\s"(.*)"\]$/,"$1"),0<ur(i).length&&(t[i]=f);return t}(i,e);for(var a in f)G([a,f[a]]);if("1"===f.SetUp&&!("FEN"in f&&B(f.FEN,!0)))return!1;var u=r.replace(i,"").replace(new RegExp(l(t),"g")," ");u=u.replace(/(\{[^}]+\})+?/g,"");for(var s=/(\([^\(\)]+\))+?/g;s.test(u);)u=u.replace(s,"");var p=ur(u=(u=(u=u.replace(/\d+\.(\.\.)?/g,"")).replace(/\.\.\./g,"")).replace(/\$\d+/g,"")).split(new RegExp(/\s+/));p=p.join(",").replace(/,,+/g,",").split(",");for(var c="",v=0;v<p.length-1;v++){if(null==(c=tr(p[v],n)))return!1;er(c)}if(c=p[p.length-1],-1<g.indexOf(c))!function(r){for(var e in r)return 1}(U)||void 0!==U.Result||G(["Result",c]);else{if(null==(c=tr(c,n)))return!1;er(c)}return!0},header:function(){return G(arguments)},ascii:function(){return function(){for(var r="   +------------------------+\n",e=N.a8;e<=N.h1;e++){if(0===ir(e)&&(r+=" "+"87654321"[or(e)]+" |"),null==O[e])r+=" . ";else{var n=O[e].type;r+=" "+(O[e].color===s?n.toUpperCase():n.toLowerCase())+" "}e+1&136&&(r+="|\n",e+=8)}return r+="   +------------------------+\n",r+="     a  b  c  d  e  f  g  h\n"}()},turn:function(){return q},move:function(r,e){var n=void 0!==e&&"sloppy"in e&&e.sloppy,t=null;if("string"==typeof r)t=tr(r,n);else if("object"==typeof r)for(var o=Z(),i=0,f=o.length;i<f;i++)if(!(r.from!==fr(o[i].from)||r.to!==fr(o[i].to)||"promotion"in o[i]&&r.promotion!==o[i].promotion)){t=o[i];break}if(!t)return null;var a=lr(t);return er(t),a},undo:function(){var r=nr();return r?lr(r):null},clear:function(){return x()},put:function(r,e){return W(r,e)},get:function(r){return i(r)},remove:function(r){return n=i(e=r),O[N[e]]=null,n&&n.type===p&&(k[n.color]=l),F(M()),n;var e,n},perft:function(r){return function r(e){for(var n=Z({legal:!1}),t=0,o=q,i=0,f=n.length;i<f;i++)er(n[i]),X(o)||(0<e-1?t+=r(e-1):t++),nr();return t}(r)},square_color:function(r){if(r in N){var e=N[r];return(or(e)+ir(e))%2==0?"light":"dark"}return null},history:function(r){for(var e=[],n=[],t=(void 0!==r&&"verbose"in r&&r.verbose);0<Q.length;)e.push(nr());for(;0<e.length;){var o=e.pop();t?n.push(lr(o)):n.push(z(o)),er(o)}return n}}};"undefined"!=typeof exports&&(exports.Chess=Chess),"undefined"!=typeof define&&define(function(){return Chess});
+</script>
+  <script>
+/*
+ * MateFish — the anti-engine.
+ *
+ * Where Stockfish searches for the best move and "Worst Fish" searches for the
+ * move Stockfish rates worst, MateFish searches for the move that most quickly
+ * FORCES its opponent to checkmate it — even when the opponent is trying hard
+ * NOT to. In chess-composition terms it is a live "selfmate" solver.
+ *
+ * The whole search optimizes a single scalar we call "matedness":
+ *   high  = MateFish is closer to being checkmated  (GOOD, this is the goal)
+ *   low   = MateFish is safe, or worse, is winning   (BAD)
+ *
+ *   - On MateFish's turn we MAXIMIZE matedness (hurl the king onto the sword).
+ *   - On the opponent's turn we assume they MINIMIZE it (they resist being
+ *     handed the win). So any mate the search returns is genuinely *forced*:
+ *     it holds up even against an opponent doing everything to avoid delivering
+ *     checkmate.
+ */
+
+(function (global) {
+  'use strict';
+
+  var MATE = 1000000;      // magnitude of a real checkmate terminal
+  var DRAW_PENALTY = 250000; // a draw means we FAILED to get mated — heavily bad
+  var INF = Infinity;
+
+  var PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+  // A pawn near promotion is one tempo from a queen — worth more than a raw pawn.
+  // r = board rank index (0 = rank 8). White promotes at index 0, black at 7.
+  function pawnBonus(r, color) {
+    var toPromo = (color === 'w') ? r : (7 - r); // 1 = one step from promoting
+    if (toPromo === 1) return 3;   // 7th rank  → ~a rook's worth of "about to queen"
+    if (toPromo === 2) return 1;   // 6th rank
+    return 0;
+  }
+
+  // Can this pawn make progress toward promotion (push or capture forward)? A
+  // STUCK pawn can never queen, so it gets none of the "about to promote" bonus —
+  // which nudges MateFish to FREE its stuck pawns (freeing one earns the bonus,
+  // and the search weighs that promotion value against any capture cost).
+  function pawnMobile(board, r, c, color) {
+    var fr = (color === 'w') ? r - 1 : r + 1;
+    if (fr < 0 || fr > 7) return false;
+    if (!board[fr][c]) return true;                       // can push
+    var opp = color === 'w' ? 'b' : 'w';
+    if (c > 0 && board[fr][c - 1] && board[fr][c - 1].color === opp) return true;
+    if (c < 7 && board[fr][c + 1] && board[fr][c + 1].color === opp) return true;
+    return false;                                          // stuck
+  }
+
+  // ---- leaf evaluation ---------------------------------------------------
+
+  // Score a terminal or depth-limited position from MateFish's point of view.
+  // `ply` is distance from the root, so nearer mates score higher (mate FAST).
+  // `full` enables the expensive "coffin" scan — used only at true search leaves,
+  // not during the cheap one-ply preview that orders moves.
+  function matedness(chess, myColor, ply, full) {
+    if (chess.in_checkmate()) {
+      // The side to move has been checkmated.
+      if (chess.turn() === myColor) return MATE - ply;   // us! best possible
+      return -MATE + ply;                                 // we mated them: worst
+    }
+    if (chess.in_stalemate() || chess.in_draw()) {
+      return -DRAW_PENALTY;                               // draw = mission failed
+    }
+    return heuristic(chess, myColor, ply, full);
+  }
+
+  // Non-terminal guidance: how "about to get mated" does this position feel?
+  // Every term rewards MateFish for making its own king easier to checkmate.
+  function heuristic(chess, myColor, ply, full) {
+    var oppColor = myColor === 'w' ? 'b' : 'w';
+    var board = chess.board();
+    var score = 0;
+
+    // Locate both kings.
+    var kr = -1, kc = -1, okr = -1, okc = -1;
+    for (var r = 0; r < 8; r++) {
+      for (var c = 0; c < 8; c++) {
+        var sq = board[r][c];
+        if (!sq || sq.type !== 'k') continue;
+        if (sq.color === myColor) { kr = r; kc = c; } else { okr = r; okc = c; }
+      }
+    }
+
+    // NOTE ON OPPONENT MODEL: we ASSUME the opponent will never checkmate us by
+    // choice (that's why forcing is hard). So "danger" that a willing opponent
+    // would convert — being in check, having enemy pieces swarm our king — is
+    // NOT rewarded: a resisting opponent simply won't follow up, and chasing it
+    // just throws away the pieces we need to FORCE the mate. Real forcing comes
+    // from the search (the coffin term + proven forced self-mates), not bait.
+
+    var myMat = 0, oppMat = 0;
+
+    var oppN = 0, oppB = 0, oppRQ = 0, oppP = 0; // opponent piece census (for mating power)
+    // Which attack TYPES each side actually has on the board — a king can only be
+    // attacked by piece types the OTHER side owns (no black knight ⇒ no knight-fork
+    // geometry against the white king), so the crossing-lines term traces only these.
+    var myN = false, myDiag = false, myOrth = false;   // our knight / diagonal (B,Q) / orthogonal (R,Q)
+    var oppDiag = false, oppOrth = false;              // theirs (oppN already counts their knights)
+    var qExposed = 0; // our queens sitting on a square the opponent can capture (a trade waiting to happen)
+    var siege = 0;    // how close our own pieces are to the enemy king
+    var lockMat = 0;  // value of OUR pieces jammed against a king (own or theirs) — material tied up as a
+                      // wall instead of hunting the self-mate; prefer THREATENED squares / cheap pieces
+    for (var r2 = 0; r2 < 8; r2++) {
+      for (var c2 = 0; c2 < 8; c2++) {
+        var p = board[r2][c2];
+        if (!p) continue;
+        if (p.color === myColor) {
+          myMat += PIECE_VALUE[p.type];
+          // advanced pawn ≈ almost a queen — but ONLY if it's mobile (a stuck pawn
+          // can't promote, so it earns nothing here → free it to gain the bonus).
+          if (p.type === 'p') { if (pawnMobile(board, r2, c2, myColor)) myMat += pawnBonus(r2, myColor); }
+          else if (p.type === 'n') myN = true;
+          else if (p.type === 'b') myDiag = true;
+          else if (p.type === 'r') myOrth = true;
+          else if (p.type === 'q') { myDiag = true; myOrth = true; if (squareAttackedBy(board, r2, c2, oppColor)) qExposed++; }
+          // SIEGE: bring our pieces toward the ENEMY king — that's how you build
+          // the net that restricts it toward a forced self-mate. It also gives
+          // otherwise-identical quiet piece moves a direction (they were all tied).
+          if (p.type !== 'k') {
+            if (okr >= 0) {
+              var sd = Math.max(Math.abs(r2 - okr), Math.abs(c2 - okc));
+              siege += (7 - sd);
+              // Against THEIR king only the QUEEN counts as "wasted material" — cage
+              // with cheap pieces (rook+pawn) and keep the queen free to hunt the
+              // mate. (Penalizing cheap cagers here would just weaken the herding.)
+              if (sd <= 1 && p.type === 'q') lockMat += PIECE_VALUE.q;
+            }
+            // Against OUR OWN king, ANY piece jammed next to it is material tied up as
+            // a wall (and a shield keeping it alive) — prefer THREATENED squares, so
+            // push pieces off our king and expose it to be mated.
+            if (kr >= 0 && Math.max(Math.abs(r2 - kr), Math.abs(c2 - kc)) <= 1) lockMat += PIECE_VALUE[p.type];
+          }
+        } else {
+          oppMat += PIECE_VALUE[p.type];
+          if (p.type === 'p') { if (pawnMobile(board, r2, c2, oppColor)) oppMat += pawnBonus(r2, oppColor); oppP++; }
+          else if (p.type === 'n') oppN++;
+          else if (p.type === 'b') { oppB++; oppDiag = true; }
+          else if (p.type === 'r') { oppRQ++; oppOrth = true; }
+          else if (p.type === 'q') { oppRQ++; oppDiag = true; oppOrth = true; }
+        }
+      }
+    }
+
+    // KEEP THEM ABLE TO MATE US. If MateFish captures the opponent below mating
+    // material, the game is a dead draw (they CANNOT win) = mission failed. The
+    // opponent can still force/deliver checkmate with a rook or queen, a pawn (it
+    // promotes), two bishops, bishop+knight, or two knights — but NOT with a lone
+    // single minor. Reaching that is treated like a draw, so MateFish will never
+    // take their last mating piece.
+    var oppCanMate = oppRQ > 0 || oppP > 0 || oppB >= 2 || oppN >= 2 || (oppB >= 1 && oppN >= 1);
+    if (!oppCanMate) {
+      score -= DRAW_PENALTY;               // literal dead draw — they can't mate anyone
+    } else if (oppMat < 13) {
+      // Above the draw floor but THIN. A lone rook can mate a *willing* king, but
+      // you can't FORCE a resisting one with it — the king just walks out of every
+      // net (there's no material number for "can force"; it needs a king zugzwang,
+      // which the coffin chases). So the thinner their army, the fewer forcing
+      // chances remain — keep it comfortably above the floor. Soft, graduated,
+      // and far below the hard draw penalty.
+      score -= 200 * (13 - oppMat);
+    }
+
+    // 3) LOCK BOTH KINGS, over TWO king-steps and made ATTACK-AWARE — a square is a
+    //    wall if the enemy attacks it (illegal to stand on) or a piece sits there.
+    //    Two steps means the cage registers from a DISTANCE, so MateFish can START
+    //    herding before a king is cornered.
+    //      OUR king  (myConfine)  — locked so it can be MATED, but ONLY by the enemy:
+    //        own pieces are see-through, so a king merely tucked behind its own pawns
+    //        is NOT counted as locked (that was the old "hide instead of get mated"
+    //        bug). It's the Black king + Black pieces that must do the caging.
+    //      THEIR king (oppConfine) — plain legal mobility (own pieces wall too), the
+    //        zugzwang we herd them into.
+    //    Locking OUR king is worth slightly MORE than theirs, so MateFish prefers to
+    //    corner its own king (using the Black king) rather than just chase theirs.
+    var myAtk  = attackMapInto(board, oppColor, oppColor === 'w' ? _amWhite : _amBlack); // squares THEY attack (walls for OUR king)
+    var oppAtk = attackMapInto(board, myColor,  myColor  === 'w' ? _amWhite : _amBlack); // squares WE attack (walls for THEIR king)
+    var myConfine  = (kr  >= 0) ? kingConfine(board, kr  * 8 + kc,  myAtk,  myColor,  true,  2) : 24; // own pieces see-through → only enemy control locks us
+    var oppConfine = (okr >= 0) ? kingConfine(board, okr * 8 + okc, oppAtk, oppColor, false, 2) : 24; // own pieces wall too → legal mobility (zugzwang)
+
+    // 4) Material — THE FORCING TOOLKIT. Against an opponent who refuses to mate
+    //    you, you must keep your pieces to build the net (pins, checks, a sac
+    //    that compels the mate); sacking without a forced self-mate throws away
+    //    your only means of forcing one. So value our army highly and keep the
+    //    opponent's too. NOTE: promotion is NOT assumed to be a queen — the
+    //    search generates all of Q/R/B/N and each is scored on its own merit
+    //    (a queen can even be too strong, drawing or accidentally mating them),
+    //    so we deliberately add no queen-specific bonus here.
+    // Material DOMINATES every positional term below, so nothing — no check, no
+    // king walk — is ever worth sacrificing a piece for. Pieces are the toolkit.
+    score += 14 * oppMat;        // keep THEIR army too — don't strip the material they need to mate us
+    // Our army is a FORCING TOOLKIT, but only up to a point: once we're a bit ahead we
+    // have enough to force, and MORE material just over-defends our own king and makes
+    // us un-mateable (that's how a self-mate stalls out with two spare queens). So
+    // reward our material only up to ~the opponent's level plus a small edge; beyond
+    // that it's neither rewarded nor penalized (no reason to grab/over-promote, but no
+    // reason to sac either). Because the cap is tied to THEIR material, STRIPPING them
+    // also lowers our own cap — another reason not to. A knight (60) still dwarfs any
+    // positional term below, so material can't be sacrificed for a walk.
+    var LEAD_OK = 4;             // a minor-piece edge is plenty to force a mate
+    score += 20 * Math.min(myMat, oppMat + LEAD_OK);
+    // Being DOWN material is its own harm: fewer forcing tools than the opponent means
+    // MateFish can't build a net. Penalize ~½ pawn (10) per point behind.
+    score -= 10 * Math.max(0, oppMat - myMat);
+    // QUEEN SAFETY — the queen is the prime forcing tool; NEVER park it where the
+    // opponent can capture it, not even for an even trade (a queen trade throws the
+    // tool away). Heavy, but below a real queen loss and far below a MATE, so a
+    // FORCED self-mate can still spend the queen. Keeps the crossing-lines aggression
+    // from shoving the queen into a trade.
+    score -= 120 * qExposed;
+    score += 1 * siege;          // pieces gravitate to the enemy king — TINY: just breaks ties / gives
+                                 // quiet moves a direction, never enough to push a piece into danger
+    // Prefer THREATENED squares (free) over spending MATERIAL to wall a king, and
+    // cheap pieces over dear ones when material IS used — a queen jammed by a king is
+    // a queen NOT hunting the self-mate. ~½ its value, so a rook+pawn cage (−3) beats
+    // a queen cage (−4.5), and pieces near OUR king (no siege reward) are pushed away,
+    // exposing it. Slight — never enough to override the mate hunt.
+    score -= 0.5 * lockMat;
+
+    // 5) EXPOSE THE KING — march it out of its fortress and toward the enemy
+    //    king so it can actually be mated (trivially by a willing opponent, and
+    //    as the target of a forced net against a resisting one). This is a KING
+    //    MOVE, so it's FREE — it never costs material — and material still
+    //    dominates (a knight = 60 > a full 7-rank march), so it can't tempt a sac.
+    if (kr >= 0) {
+      var advance = (myColor === 'b') ? kr : (7 - kr); // 0 (home) .. 7 (their back rank)
+      score += 22 * advance;
+      if (okr >= 0) {
+        var kingDist = Math.max(Math.abs(kr - okr), Math.abs(kc - okc));
+        score += 8 * (7 - kingDist); // closer kings = mating range
+      }
+    }
+
+    // 6) KING LOCKS (both computed in 3). Kept below a piece each so MateFish never
+    //    SACS to cramp a king — it needs the pieces to hold the net. Locking OUR king
+    //    (enemy-controlled, i.e. by the Black king + Black pieces) is worth slightly
+    //    MORE than herding theirs, so it prefers to corner its OWN king. And it's
+    //    worth MORE STILL when Black has a ROOK or QUEEN: the Black king boxing our
+    //    king + that piece is a clean, always-there forced self-mate line (K+Q / K+R
+    //    edge mate) — real progress — whereas without such a piece a boxed king may
+    //    just be a stalemate. (Stalemate is still a draw = failure, guarded at term.)
+    score -= (oppRQ > 0 ? 5 : 3) * myConfine; // box OUR king — extra when Black has the R/Q to finish it
+    score -= 2 * oppConfine;                   // herd THEIR king toward the zugzwang (worth slightly less)
+
+    // 5b) CROSSING KING LINES — treat BOTH kings as queen+knight "amazons" (each
+    //     king's rays blocked ONLY by the OTHER side's pieces, since its own can
+    //     step aside so the line is really open). Squares reachable by BOTH are
+    //     fork / mating-net geometry — the "crossing queen lines" that force self-
+    //     mates. A crossing square is worth MORE when MateFish can drop a piece onto
+    //     it for a SAC (forcing a capture that springs the net) — by half that
+    //     piece's value. And we keep at least one OPEN line to OUR OWN king so a line
+    //     piece can actually reach in to mate it. (Reused buffers; oppAtk from 3.)
+    if (kr >= 0 && okr >= 0) {
+      // OUR king is attacked only by THEIR piece types; THEIR king only by ours.
+      var myOpenLines = amazonReachInto(board, kr * 8 + kc, oppN > 0, oppDiag, oppOrth, myColor, myAtk, _rkMy);
+      amazonReachInto(board, okr * 8 + okc, myN, myDiag, myOrth, oppColor, oppAtk, _rkOpp);
+      var cross = 0;
+      for (var z = 0; z < 64; z++) {
+        if (_rkMy[z] && _rkOpp[z]) {
+          cross += 2;                          // a square both kings "see" as a queen/knight
+          if (oppAtk[z]) cross += 0.5 * oppAtk[z]; // ...and one MateFish can sac a piece onto
+        }
+      }
+      score += cross;
+      score += 3 * Math.min(myOpenLines, 3);   // keep ≥1 open line to our king so it can be line-mated
+    }
+
+    // 6) THE COFFIN: the ONLY way to beat an opponent who refuses to mate is to
+    //    leave it no choice. Since we assume the opponent never mates us by choice,
+    //    a position where only SOME of its replies mate is worth NOTHING — it will
+    //    simply play one of the others, so reaching it (e.g. by sacking a queen) is
+    //    just a sac, not a forced mate. But if EVERY legal reply is checkmate, the
+    //    mate is GUARANTEED — this is a proven self-mate-in-1 (the opponent is forced
+    //    to deliver it next ply), so we score it as a real MATE, one ply beyond an
+    //    immediate mate. That both fires "selfmate in N" AND lets the root allow a
+    //    SACRIFICE that forces this net (a sac that ends the game is fine) while
+    //    still refusing a sac that does NOT force the mate. Leaves only, opp to move.
+    if (full && !fastMode && chess.turn() === oppColor) {
+      var reps = chess.moves({ verbose: true });
+      var n = reps.length;
+      if (n > 0 && n <= 8) {
+        var mating = 0;
+        for (var t = 0; t < n; t++) {
+          chess.move(reps[t]);
+          if (chess.in_checkmate()) mating++; // this reply is a checkmate of us
+          chess.undo();
+        }
+        if (mating === n) return MATE - ply - 1; // forced self-mate-in-1 (guaranteed) → a real mate
+      }
+    }
+
+    return score;
+  }
+
+  // ---- alpha-beta search over "matedness" --------------------------------
+
+  // Abort mechanism for the time budget. We throw a sentinel and catch it in
+  // chooseMove, falling back to the best move from the last completed depth.
+  var TIMEOUT = {};
+  var deadline = 0;
+  var nodes = 0;
+
+  // Repetition awareness. A bare FEN has no move history, so without this the
+  // search can't see that shuffling back to an earlier position is a DRAW — and
+  // a draw is failure for MateFish. `seen` counts how many times each position
+  // key has occurred (game history + the current search line); revisiting any
+  // previously-seen position is scored as a draw so MateFish never loops.
+  var seen = {};
+  function posKey(chess) { return chess.fen().split(' ').slice(0, 4).join(' '); }
+
+  // Static exchange evaluation on `sq`: net material the side to move wins there via
+  // an optimal capture sequence (least-valuable attacker first). chess.js legality
+  // handles pins / x-rays. Used to detect a move that just HANGS a piece.
+  function seeSq(chess, sq) {
+    var caps = chess.moves({ verbose: true }).filter(function (m) {
+      return m.to === sq && (m.flags.indexOf('c') >= 0 || m.flags.indexOf('e') >= 0);
+    });
+    if (!caps.length) return 0;
+    caps.sort(function (a, b) { return PIECE_VALUE[a.piece] - PIECE_VALUE[b.piece]; });
+    var cap = caps[0], gain = PIECE_VALUE[cap.captured];
+    chess.move(cap);
+    var v = Math.max(0, gain - seeSq(chess, sq));
+    chess.undo();
+    return v;
+  }
+
+  // The most material the side to move can win with one immediate capture (SEE).
+  // At the root this tells us if MateFish just left a piece hanging for nothing.
+  function oppBestGain(chess) {
+    var caps = chess.moves({ verbose: true }).filter(function (m) {
+      return m.flags.indexOf('c') >= 0 || m.flags.indexOf('e') >= 0;
+    });
+    var seen = {}, best = 0;
+    for (var i = 0; i < caps.length; i++) {
+      if (seen[caps[i].to]) continue;
+      seen[caps[i].to] = 1;
+      var g = seeSq(chess, caps[i].to);
+      if (g > best) best = g;
+    }
+    return best;
+  }
+
+  // Squares attacked by `by` (a 64-cell 0/1 map; index = row*8 + col). This runs at
+  // every leaf, so it writes into a REUSED buffer (no per-call allocation → no GC
+  // stalls that would crush search depth). A square the enemy controls is a WALL:
+  // the king can't legally step onto it — the "threatened squares" that box a king
+  // for free, without spending a piece.
+  var KN_OFF = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+  var DIR8 = [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]; // 0-3 orthogonal, 4-7 diagonal
+  var _amWhite = new Uint8Array(64), _amBlack = new Uint8Array(64);
+  var _cfSeen = new Uint8Array(64), _cfQ = new Int16Array(64), _cfQ2 = new Int16Array(64);
+  var _rkMy = new Uint8Array(64), _rkOpp = new Uint8Array(64);
+
+  // Squares from which the ATTACKING side could reach this king's square, treating
+  // the king as the super-piece MADE OF the attacker's ACTUAL pieces: trace diagonal
+  // lines only if they have a bishop/queen (`hasDiag`), orthogonal lines only with a
+  // rook/queen (`hasOrth`), knight jumps only with a knight (`hasN`) — a piece type
+  // the attacker doesn't own can't attack the king, so we skip it (correct AND
+  // faster). Rays are blocked by ANY piece — a blocked line is blocked, no
+  // transparency (a friendly piece on the line really does close it). A queen pass
+  // covers rook+bishop, so lines are never traced twice. Fills `m` (reused) for the
+  // crossing-lines term, and returns how many directions are OPEN mating lines: a
+  // clear line (≥2 squares) that ISN'T terminated by a friendly shield (which closes
+  // it) or by an UNPROTECTED enemy piece (the king just captures it and escapes —
+  // not a real line). Threatened EMPTY squares stay open (a mating piece flies over
+  // them; the king merely can't stand there). `kingColor`/`enemyAtk` classify blockers.
+  function amazonReachInto(board, kSq, hasN, hasDiag, hasOrth, kingColor, enemyAtk, m) {
+    for (var z = 0; z < 64; z++) m[z] = 0;
+    var r0 = kSq >> 3, c0 = kSq & 7, openLines = 0;
+    for (var d = 0; d < 8; d++) {
+      if (d < 4 ? !hasOrth : !hasDiag) continue;   // 0-3 orthogonal, 4-7 diagonal
+      var sr = DIR8[d][0], sc = DIR8[d][1], r = r0 + sr, c = c0 + sc, dist = 0, blocker = null, bKey = 0;
+      while (r >= 0 && r < 8 && c >= 0 && c < 8) {
+        bKey = (r << 3) | c; m[bKey] = 1; dist++;
+        if (board[r][c]) { blocker = board[r][c]; break; } // ANY piece blocks the line — blocked is blocked
+        r += sr; c += sc;
+      }
+      // Open mating line: long enough, and not closed by a friendly shield or by an
+      // unprotected (capturable) enemy piece the king would just take to escape.
+      if (dist >= 2 && !(blocker && (blocker.color === kingColor || !enemyAtk[bKey]))) openLines++;
+    }
+    if (hasN) for (var i = 0; i < 8; i++) { var kr = r0 + KN_OFF[i][0], kc = c0 + KN_OFF[i][1]; if (kr>=0&&kr<8&&kc>=0&&kc<8) m[(kr<<3)|kc] = 1; }
+    return openLines;
+  }
+
+  // Is square (tr,tc) attacked by any `by` piece? Targeted (no full map) so it's
+  // cheap to ask just for MateFish's queen. Used to keep the queen off squares the
+  // opponent can capture it on — taking a 9-pt queen is ALWAYS at least an even trade
+  // for them, and we never want to trade our best forcing tool.
+  function squareAttackedBy(board, tr, tc, by) {
+    var pr = (by === 'w') ? tr + 1 : tr - 1;            // a `by` pawn attacking (tr,tc) sits here
+    if (pr >= 0 && pr < 8) {
+      if (tc - 1 >= 0) { var pa = board[pr][tc-1]; if (pa && pa.color === by && pa.type === 'p') return true; }
+      if (tc + 1 < 8) { var pb = board[pr][tc+1]; if (pb && pb.color === by && pb.type === 'p') return true; }
+    }
+    for (var i = 0; i < 8; i++) { var r = tr+KN_OFF[i][0], c = tc+KN_OFF[i][1]; if (r>=0&&r<8&&c>=0&&c<8){ var q = board[r][c]; if (q && q.color === by && q.type === 'n') return true; } }
+    for (var dr=-1;dr<=1;dr++) for (var dc=-1;dc<=1;dc++){ if(!dr&&!dc)continue; var r2=tr+dr,c2=tc+dc; if(r2>=0&&r2<8&&c2>=0&&c2<8){ var k=board[r2][c2]; if(k&&k.color===by&&k.type==='k') return true; } }
+    for (var d=0; d<8; d++){ var orth = d<4, sr=DIR8[d][0], sc=DIR8[d][1], r3=tr+sr, c3=tc+sc;
+      while (r3>=0&&r3<8&&c3>=0&&c3<8){ var s=board[r3][c3]; if(s){ if(s.color===by && (s.type==='q' || (orth?s.type==='r':s.type==='b'))) return true; break; } r3+=sr; c3+=sc; } }
+    return false;
+  }
+  // Each cell holds the VALUE of the most valuable `by` piece that attacks it (0 if
+  // none; king stored as 1 so a king-guarded square still counts as a wall). Value
+  // (not a bare 1) so a crossing square knows how big a piece could be SAC'd onto it.
+  // A queen pass covers rook+bishop, so rook/bishop lines are never traced twice.
+  function attackMapInto(board, by, m) {
+    for (var z = 0; z < 64; z++) m[z] = 0;
+    for (var r = 0; r < 8; r++) for (var c = 0; c < 8; c++) {
+      var p = board[r][c];
+      if (!p || p.color !== by) continue;
+      var pv = (p.type === 'k') ? 1 : PIECE_VALUE[p.type];  // king → 1 (a wall, negligible sac value)
+      if (p.type === 'p') {
+        var fr = (by === 'w') ? r - 1 : r + 1;          // pawns attack diagonally forward
+        if (fr >= 0 && fr < 8) { if (c - 1 >= 0 && pv > m[fr*8+c-1]) m[fr*8+c-1] = pv; if (c + 1 < 8 && pv > m[fr*8+c+1]) m[fr*8+c+1] = pv; }
+        continue;
+      }
+      if (p.type === 'n') {
+        for (var i = 0; i < 8; i++) { var kr = r + KN_OFF[i][0], kc = c + KN_OFF[i][1]; if (kr>=0&&kr<8&&kc>=0&&kc<8&&pv>m[kr*8+kc]) m[kr*8+kc] = pv; }
+        continue;
+      }
+      if (p.type === 'k') {
+        for (var dr=-1;dr<=1;dr++) for (var dc=-1;dc<=1;dc++){ if(!dr&&!dc)continue; var rr=r+dr,cc=c+dc; if(rr>=0&&rr<8&&cc>=0&&cc<8&&pv>m[rr*8+cc]) m[rr*8+cc]=pv; }
+        continue;
+      }
+      var diag = (p.type === 'b' || p.type === 'q'), orth = (p.type === 'r' || p.type === 'q');
+      for (var d = 0; d < 8; d++) {
+        if (d < 4 ? !orth : !diag) continue;            // 0-3 orthogonal, 4-7 diagonal
+        var sr = DIR8[d][0], sc = DIR8[d][1], rr2 = r + sr, cc2 = c + sc;
+        while (rr2>=0&&rr2<8&&cc2>=0&&cc2<8) { if (pv > m[rr2*8+cc2]) m[rr2*8+cc2] = pv; if (board[rr2][cc2]) break; rr2 += sr; cc2 += sc; }
+      }
+    }
+    return m;
+  }
+
+  // How many squares the king at `kSq` can walk to within `maxSteps`. A wall is a
+  // square the enemy attacks (`enemyAtk`, illegal to stand on), a friendly piece, or a
+  // PROTECTED enemy piece. An UNPROTECTED enemy piece is NOT a wall — the king just
+  // captures it and escapes (so it doesn't box the king in). `seeThroughOwn` (WHITE
+  // king only): our own pieces are see-through (a king merely tucked behind its pawns
+  // is NOT "locked" — only one boxed by ENEMY control counts, so it can't hide instead
+  // of getting mated). `kingColor` identifies which pieces are the king's own. Smaller
+  // region = more confined.
+  function kingConfine(board, kSq, enemyAtk, kingColor, seeThroughOwn, maxSteps) {
+    var seen = _cfSeen; for (var z = 0; z < 64; z++) seen[z] = 0;
+    seen[kSq] = 1;
+    var q = _cfQ, q2 = _cfQ2, qn = 1, count = 0; q[0] = kSq;
+    for (var step = 0; step < maxSteps && qn > 0; step++) {
+      var q2n = 0;
+      for (var f = 0; f < qn; f++) {
+        var sq = q[f], r0 = sq >> 3, c0 = sq & 7;
+        for (var dr=-1;dr<=1;dr++) for (var dc=-1;dc<=1;dc++){
+          if(!dr&&!dc)continue;
+          var r=r0+dr, c=c0+dc;
+          if(r<0||r>7||c<0||c>7)continue;
+          var key=(r<<3)|c; if(seen[key])continue; seen[key]=1;
+          var occ = board[r][c];
+          if (occ) {
+            if (occ.color === kingColor) { if (seeThroughOwn) q2[q2n++]=key; continue; } // own piece: see-through or hard wall
+            if (enemyAtk[key]) continue;                  // PROTECTED enemy piece = wall (can't capture safely)
+            count++; q2[q2n++]=key;                        // UNPROTECTED enemy piece = the king captures it → escape
+            continue;
+          }
+          if (enemyAtk[key]) continue;                    // enemy-attacked empty square = wall (blocked by threat)
+          count++; q2[q2n++]=key;                         // a safe empty square the king can reach
+        }
+      }
+      var tmp = q; q = q2; q2 = tmp; qn = q2n;            // swap buffers for the next ring
+    }
+    return count;
+  }
+
+  // Fast mode (self-play / self-test): skip the expensive deep-hunt features
+  // (coffin scan, check/low-mobility extensions) that can bog down in the
+  // endgame. They matter for unhurried real play, not quick batches.
+  var fastMode = false;
+
+  // Order a node's moves by a one-ply "matedness" preview so alpha-beta prunes
+  // hard: at MateFish nodes try the most suicidal moves first (descending), at
+  // opponent nodes try the most mate-avoiding moves first (ascending).
+  // Cheap O(1) move ordering (no per-child board eval — that was ~64x too slow
+  // and starved the search of depth). Just enough to help alpha-beta prune:
+  //   MateFish: try NON-captures and king marches first (keep pieces, expose king).
+  //   Opponent: try captures first (they punish material / open the king).
+  function orderedMoves(chess, myColor, maximizing) {
+    var moves = chess.moves({ verbose: true });
+    for (var i = 0; i < moves.length; i++) {
+      var m = moves[i];
+      var isCap = m.flags.indexOf('c') >= 0 || m.flags.indexOf('e') >= 0;
+      moves[i]._o = maximizing
+        ? (isCap ? -20 : 0) + (m.piece === 'k' ? 15 : 0)
+        : (isCap ? 20 : 0);
+    }
+    moves.sort(function (a, b) { return b._o - a._o; });
+    return moves;
+  }
+
+  var MAX_EXT = 3;      // cap total depth added by extensions along any one line
+  var MATE_OFFER = 40;  // credit for leaving a mate on offer — below a minor piece (60)
+
+  function search(chess, myColor, depth, ply, alpha, beta, ext) {
+    // Check the clock often: each node is heavy (move-ordering evaluates every
+    // child), so a coarse interval would blow past small budgets before the
+    // first check. Every 128 nodes keeps budget overshoot small.
+    if ((++nodes & 63) === 0 && Date.now() > deadline) throw TIMEOUT;
+
+    if (depth === 0 || chess.game_over()) {
+      return matedness(chess, myColor, ply, true); // true leaf: full eval + coffin
+    }
+
+    var maximizing = chess.turn() === myColor;
+    var moves = orderedMoves(chess, myColor, maximizing);
+
+    // Extension: search forced / nearly-forced lines one ply deeper so the
+    // fixed-depth horizon doesn't hide a selfmate that's just beyond it. This is
+    // what lets "selfmate in N" fire against a resisting opponent.
+    var childDepth = depth - 1;
+    if (!fastMode && ext < MAX_EXT && (chess.in_check() || moves.length <= 2)) {
+      childDepth = depth;            // +1 extension
+      ext = ext + 1;
+    }
+
+    var value = maximizing ? -INF : INF;
+    var sawMate = false; // (opponent node) did the opponent have a checkmate of US available?
+
+    for (var i = 0; i < moves.length; i++) {
+      chess.move(moves[i]);
+      var child = search(chess, myColor, childDepth, ply + 1, alpha, beta, ext);
+      chess.undo();
+
+      if (maximizing) {
+        if (child > value) value = child;
+        if (value > alpha) alpha = value;
+      } else {
+        if (child > MATE - 100000) sawMate = true; // this opponent reply checkmates us
+        if (child < value) value = child;
+        if (value < beta) beta = value;
+      }
+      if (beta <= alpha) break; // prune
+    }
+
+    // OFFER A MATE: it's the opponent to move and it HAS a checkmate of us
+    // available, but its best (minimizing) reply declines it. Still credit the
+    // offer — a willing or careless opponent takes it (goal achieved!), and if it
+    // declines, the position is unchanged (free). MATE_OFFER is kept BELOW a piece
+    // so MateFish never sacrifices material just to manufacture the offer.
+    if (!maximizing && sawMate && value > -MATE + 100000 && value < MATE - 100000) {
+      value += MATE_OFFER;
+    }
+    return value;
+  }
+
+  // ---- public: choose MateFish's move ------------------------------------
+
+  // Time-budgeted iterative deepening. Returns { move, score, mateIn, depth }.
+  //   mateIn = plies until forced self-mate if one is proven, else null.
+  // Deeper searches refine the result; if the time budget runs out mid-depth we
+  // keep the best move from the last fully-completed depth (never a partial one).
+  function chooseMove(fen, myColor, opts) {
+    opts = opts || {};
+    var maxDepth = opts.maxDepth || 4;
+    var budgetMs = opts.budgetMs || 2000;
+    fastMode = budgetMs < 1000;   // self-play/self-test batches (features off for speed)
+    var chess = new global.Chess(fen);
+    if (chess.turn() !== myColor || chess.game_over()) return null;
+
+    var rootMoves = chess.moves({ verbose: true });
+    if (!rootMoves.length) return null;
+
+    // FAST MOVE: exactly one legal move (e.g. king in check with one escape, or a
+    // forced recapture) — it's forced, so just play it. No search can change it.
+    if (rootMoves.length === 1) {
+      return { move: rootMoves[0], score: 0, mateIn: null, depth: 0, forced: true };
+    }
+    // Few legal moves: decide fast — cap the TIME (branching is tiny so even a
+    // short budget still reaches deep enough to avoid a forced WIN for MateFish
+    // AND to see forced self-mates), keeping forced/near-forced positions snappy
+    // instead of burning the full 1–10s. Search FEATURES stay on (fastMode above
+    // is set from the original budget, not this cap).
+    if (rootMoves.length <= 3) budgetMs = Math.min(budgetMs, 500);
+
+    // Deeper search once the board simplifies: branching collapses, and that is
+    // exactly where a reluctant opponent can actually be FORCED into a selfmate.
+    // Skip this under a tight time budget (self-play / self-test) so batches stay
+    // fast — the deep endgame hunt is for real, unhurried play.
+    if (budgetMs >= 1000) {
+      var pieces = fen.split(' ')[0].replace(/[^a-zA-Z]/g, '').length;
+      if (pieces <= 8) maxDepth += 6;
+      else if (pieces <= 14) maxDepth += 3;
+    }
+
+    // Seed repetition table from the real game so far (array of position keys,
+    // incl. the current position). Revisiting any of these counts as a draw.
+    seen = {};
+    var hist = opts.history || [];
+    for (var h = 0; h < hist.length; h++) seen[hist[h]] = 1;
+
+    deadline = Date.now() + budgetMs;
+    nodes = 0;
+    var best = null;
+
+    for (var depth = 1; depth <= maxDepth; depth++) {
+      try {
+        var localScore = -INF;
+        var scored = [];
+        var ordered = orderedMoves(chess, myColor, true);
+
+        for (var i = 0; i < ordered.length; i++) {
+          chess.move(ordered[i]);
+          // Repetition guard at the root: never pick a move that lands on a
+          // position already seen in the game — that's a draw, i.e. failure.
+          var v = seen[posKey(chess)]
+            ? -DRAW_PENALTY
+            : search(chess, myColor, depth - 1, 1, -INF, INF, 0);
+          // Anti-sac: a shallow horizon can hide that a checking/attacking move just
+          // HANGS the piece (e.g. Qe8+ Kxe8). Unless this is a proven mate line,
+          // subtract the material the opponent can immediately win — at the same
+          // scale as the material term — so MateFish never throws a piece away for a
+          // check with no forced self-mate behind it.
+          if (v > -MATE + 100000 && v < MATE - 100000) {
+            v -= 20 * oppBestGain(chess);
+          }
+          chess.undo();
+          scored.push({ move: ordered[i], score: v });
+          if (v > localScore) localScore = v;
+        }
+
+        // Among the best-scoring moves, pick randomly so play isn't robotic.
+        var top = scored.filter(function (s) { return s.score === localScore; });
+        var chosen = top[Math.floor(Math.random() * top.length)];
+        best = { move: chosen.move, score: localScore, mateIn: null, depth: depth };
+
+        // Proven forced self-mate found? Report distance and stop early.
+        if (localScore >= MATE - 1000) {
+          best.mateIn = MATE - localScore; // plies to mate
+          break;
+        }
+      } catch (e) {
+        if (e === TIMEOUT) break; // out of time — keep last completed depth
+        throw e;
+      }
+    }
+
+    return best;
+  }
+
+  global.MateFish = {
+    chooseMove: chooseMove,
+    matedness: matedness,
+    MATE: MATE
+  };
+})(this);
+
+</script>
+  <script>
+  (function () {
+    'use strict';
+    var GLYPH = {
+      w: { k:'♔', q:'♕', r:'♖', b:'♗', n:'♘', p:'♙' },
+      b: { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' }
+    };
+    var FILES = ['a','b','c','d','e','f','g','h'];
+
+    var game = new Chess();
+    var humanColor = 'w';
+    var flipped = false;
+    var selected = null;      // algebraic square e.g. "e2"
+    var legalForSel = [];     // verbose moves from selected
+    var lastMove = null;      // {from,to}
+    var thinking = false;
+    var gameId = 0;           // bumped on New game; cancels any in-flight MateFish turn
+    var pendingTimer = null;  // scheduled MateFish turn, so New game can cancel it
+    var selfPlay = false;     // watch-mode: the app drives both sides
+    var pendingPromo = null;  // {from,to} awaiting the human's promotion-piece choice
+
+    var boardEl = document.getElementById('board');
+    var statusEl = document.getElementById('status');
+    var movesEl = document.getElementById('moves');
+
+    function mfColor() { return humanColor === 'w' ? 'b' : 'w'; }
+
+    // NOTE: MateFish runs on the single built-in engine (matefish.js, inlined above).
+    // An optional "reverse Stockfish" brain existed but is deprecated and NOT bundled
+    // here; to revive it, re-inline stockfish-brain.js, add a brain <select>, and
+    // route chooseMateFishMove to it.
+
+    // Position key (placement + side + castling + en-passant) and move history,
+    // so the engine understands the threefold-repetition rule.
+    function posKeyOf(c) { return c.fen().split(' ').slice(0, 4).join(' '); }
+    function gameHistoryKeys(g) {
+      var c = new Chess(), keys = [posKeyOf(c)];
+      g.history({ verbose: true }).forEach(function (m) {
+        c.move(m);
+        // A pawn move or a capture is IRREVERSIBLE — no earlier position can ever
+        // recur past it — so drop the whole accumulated history. Keeps the
+        // repetition set small (it only ever spans the last irreversible move).
+        if (m.piece === 'p' || m.captured) keys = [];
+        keys.push(posKeyOf(c));
+      });
+      return keys;
+    }
+    // Choose MateFish's move with the built-in engine, from game state `srcGame`,
+    // using the single shared think-time (interactive play, watch, and batch alike).
+    // Returns a Promise so callers stay uniform. Time-limited iterative deepening:
+    // keep searching (up to a very high depth cap) until the clock runs out.
+    function thinkTime() { return parseInt(document.getElementById('thinktime').value, 10) || 250; }
+
+    function chooseMateFishMove(srcGame, color) {
+      return Promise.resolve(MateFish.chooseMove(srcGame.fen(), color, {
+        maxDepth: 40, budgetMs: thinkTime(), history: gameHistoryKeys(srcGame)
+      }));
+    }
+
+    function squareName(r, c) {
+      // r,c are chess.board() indices: r0 = rank8, c0 = file a.
+      return FILES[c] + (8 - r);
+    }
+
+    function render() {
+      boardEl.innerHTML = '';
+      var board = game.board();
+      var checkSq = null;
+      if (game.in_check()) {
+        var turn = game.turn();
+        for (var r = 0; r < 8; r++) for (var c = 0; c < 8; c++) {
+          var p = board[r][c];
+          if (p && p.type === 'k' && p.color === turn) checkSq = squareName(r, c);
+        }
+      }
+
+      var order = [];
+      for (var rr = 0; rr < 8; rr++) for (var cc = 0; cc < 8; cc++) order.push([rr, cc]);
+      if (flipped) order.reverse();
+
+      order.forEach(function (rc) {
+        var r = rc[0], c = rc[1];
+        var name = squareName(r, c);
+        var el = document.createElement('div');
+        el.className = 'sq ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
+        el.dataset.sq = name;
+
+        if (selected === name) el.classList.add('sel');
+        if (lastMove && (lastMove.from === name || lastMove.to === name)) el.classList.add('last');
+        if (checkSq === name) el.classList.add('check');
+
+        var p = board[r][c];
+        if (p) {
+          var span = document.createElement('span');
+          span.className = 'piece ' + p.color;
+          span.textContent = GLYPH[p.color][p.type];
+          el.appendChild(span);
+        }
+        // legal-move markers
+        var target = legalForSel.find(function (m) { return m.to === name; });
+        if (target) {
+          var dot = document.createElement('div');
+          dot.className = 'dot' + (target.flags.indexOf('c') >= 0 || target.flags.indexOf('e') >= 0 ? ' cap' : '');
+          el.appendChild(dot);
+        }
+
+        el.addEventListener('click', function () { onSquareClick(name); });
+        boardEl.appendChild(el);
+      });
+    }
+
+    function renderMoves() {
+      var hist = game.history();
+      var html = '';
+      for (var i = 0; i < hist.length; i += 2) {
+        var num = i / 2 + 1;
+        var w = hist[i] || '';
+        var b = hist[i + 1] || '';
+        var wc = (humanColor === 'w') ? w : '<span class="mf">' + w + '</span>';
+        var bc = (humanColor === 'b') ? b : '<span class="mf">' + b + '</span>';
+        html += num + '. ' + wc + ' ' + bc + '<br>';
+      }
+      movesEl.innerHTML = html;
+      movesEl.scrollTop = movesEl.scrollHeight;
+    }
+
+    function setStatus(html) { statusEl.innerHTML = html; }
+
+    function onSquareClick(name) {
+      if (selfPlay || thinking || pendingPromo || game.game_over()) return;
+      if (game.turn() !== humanColor) return;
+
+      // Second click: try to complete a move to `name`.
+      if (selected) {
+        var targets = legalForSel.filter(function (m) { return m.to === name; });
+        if (targets.length) {
+          if (targets[0].promotion) {           // promotion — ask which piece (never assume queen)
+            pendingPromo = { from: targets[0].from, to: name };
+            selected = null; legalForSel = [];
+            render(); showPromoPicker();
+            return;
+          }
+          game.move({ from: targets[0].from, to: name });
+          lastMove = { from: targets[0].from, to: name };
+          selected = null; legalForSel = [];
+          render(); renderMoves();
+          if (checkGameOver()) return;
+          pendingTimer = setTimeout(mateFishMove, 60);
+          return;
+        }
+      }
+      // Otherwise (re)select one of our own pieces.
+      var piece = game.get(name);
+      if (piece && piece.color === humanColor) {
+        selected = name;
+        legalForSel = game.moves({ square: name, verbose: true });
+      } else {
+        selected = null; legalForSel = [];
+      }
+      render();
+    }
+
+    // Promotion picker — a human can under-promote (Q/R/B/N), which matters when
+    // the opponent wants to promote WITHOUT checkmating MateFish.
+    function showPromoPicker() {
+      var g = humanColor === 'w' ? { q:'♕', r:'♖', b:'♗', n:'♘' } : { q:'♛', r:'♜', b:'♝', n:'♞' };
+      var btns = ['q','r','b','n'].map(function (p) {
+        return '<button class="promo" data-p="' + p + '" style="flex:0 0 auto;font-size:22px;padding:2px 10px;">' + g[p] + '</button>';
+      }).join(' ');
+      setStatus('Promote to: ' + btns + ' &nbsp;<span style="font-size:12px;color:var(--muted)">(under-promote to avoid mating MateFish)</span>');
+      Array.prototype.forEach.call(document.querySelectorAll('.promo'), function (btn) {
+        btn.addEventListener('click', function () { completePromotion(btn.getAttribute('data-p')); });
+      });
+    }
+    function completePromotion(piece) {
+      if (!pendingPromo) return;
+      game.move({ from: pendingPromo.from, to: pendingPromo.to, promotion: piece });
+      lastMove = { from: pendingPromo.from, to: pendingPromo.to };
+      pendingPromo = null;
+      render(); renderMoves();
+      if (checkGameOver()) return;
+      pendingTimer = setTimeout(mateFishMove, 60);
+    }
+
+    function mateFishMove() {
+      var myId = gameId;                       // which game this turn belongs to
+      if (game.game_over() || game.turn() !== mfColor()) return;
+      thinking = true;
+      setStatus('<span class="think">MateFish is looking for a way to die…</span>');
+      // Yield so the "thinking" text paints before the (possibly blocking) search.
+      pendingTimer = setTimeout(function () {
+        pendingTimer = null;
+        // A New game (or undo) happened while we were scheduled — abandon this
+        // turn entirely so we never touch the fresh board or leave 'thinking' set.
+        if (myId !== gameId) return;
+        chooseMateFishMove(game, mfColor()).then(function (res) {
+          if (myId !== gameId) return;         // game changed during the search
+          thinking = false;
+          if (!res) { checkGameOver(); return; }
+
+          game.move(res.move);
+          lastMove = { from: res.move.from, to: res.move.to };
+          render(); renderMoves();
+          if (checkGameOver()) return;
+
+          var msg;
+          if (res.mateIn != null) {
+            msg = '<b>MateFish: "self-mate in ' + Math.ceil(res.mateIn / 2) + '."</b> It sees a forced line — you can\'t avoid mating it. 😈';
+          } else if (res.score >= 400) {
+            msg = 'MateFish lunges — <b>' + res.move.san + '</b>. It smells mate. Your move.';
+          } else {
+            msg = 'MateFish throws <b>' + res.move.san + '</b>. Your move — try not to mate it.';
+          }
+          setStatus(msg);
+        });
+      }, 30);
+    }
+
+    function checkGameOver() {
+      if (!game.game_over()) return false;
+      var mf = mfColor();
+      if (game.in_checkmate()) {
+        // Side to move is checkmated.
+        if (game.turn() === mf) {
+          setStatus('<span class="win">🎉 MateFish has been checkmated — it WINS by losing!</span> Mission accomplished. New game?');
+          // The player delivered mate to MateFish — they've now SEEN the twist, so
+          // reveal the spoiler blurbs (if hidden via ?hideintro) and remember it.
+          markWonOverMateFish();
+        } else {
+          setStatus('You got checkmated. MateFish accidentally <i>won the normal way</i> and is devastated. New game?');
+        }
+      } else if (game.in_stalemate()) {
+        setStatus('Stalemate. MateFish is furious — a draw means it failed to die. Well played. 😤');
+      } else if (game.in_threefold_repetition()) {
+        setStatus('Draw by repetition. You denied MateFish its death wish. 😤');
+      } else if (game.insufficient_material()) {
+        setStatus('Draw — insufficient material to mate anyone. MateFish weeps.');
+      } else if (game.in_draw()) {
+        setStatus('Draw (50-move rule). MateFish survives against its will. 😤');
+      }
+      render();
+      return true;
+    }
+
+    // ---- spoiler-hide -----------------------------------------------------
+    // BY DEFAULT the "MateFish is trying to force YOU to mate IT" blurbs (top tag +
+    // bottom hint) are HIDDEN — until the player has CHECKMATED MateFish once, the
+    // moment they discover the twist (remembered across sessions via localStorage).
+    // Add ?showintro to the URL to force them visible (e.g. to read/preview the copy).
+    var INTRO_KEY = 'matefish_won_once';
+    function introEls() { return [document.querySelector('.tag'), document.querySelector('.hint')]; }
+    function playerHasWon() { try { return localStorage.getItem(INTRO_KEY) === '1'; } catch (e) { return false; } }
+    function markWonOverMateFish() {
+      if (playerHasWon()) return;
+      try { localStorage.setItem(INTRO_KEY, '1'); } catch (e) {}
+      introEls().forEach(function (el) { if (el) el.style.display = ''; });   // reveal now
+    }
+    (function () {
+      var forceShow = new URLSearchParams(location.search).has('showintro');
+      if (!forceShow && !playerHasWon()) introEls().forEach(function (el) { if (el) el.style.display = 'none'; });
+    })();
+
+    // ---- controls --------------------------------------------------------
+    function newGame() {
+      gameId++;                                  // invalidate any in-flight MateFish turn
+      if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
+      stopSelfPlay();
+      game = new Chess();
+      humanColor = document.getElementById('side').value;
+      flipped = humanColor === 'b';
+      selected = null; legalForSel = []; lastMove = null; thinking = false; pendingPromo = null;
+      render(); renderMoves();
+      if (game.turn() === humanColor) {
+        setStatus('You are <b>' + (humanColor === 'w' ? 'White' : 'Black') +
+          '</b>. Make a move — MateFish will fling itself at you.');
+      } else {
+        setStatus('MateFish (as ' + (mfColor() === 'w' ? 'White' : 'Black') + ') moves first…');
+        pendingTimer = setTimeout(mateFishMove, 200);
+      }
+    }
+
+    document.getElementById('newgame').addEventListener('click', newGame);
+    document.getElementById('side').addEventListener('change', newGame);
+    document.getElementById('flip').addEventListener('click', function () { flipped = !flipped; render(); });
+    document.getElementById('undo').addEventListener('click', function () {
+      if (selfPlay) return;
+      gameId++;                                  // cancel any in-flight MateFish turn
+      if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
+      thinking = false;
+      game.undo(); game.undo(); // undo MateFish reply + your move
+      selected = null; legalForSel = []; lastMove = null; pendingPromo = null;
+      render(); renderMoves();
+      setStatus('Took back a move. Your turn.');
+    });
+    document.getElementById('hint').addEventListener('click', function () {
+      if (selfPlay || thinking || game.turn() !== humanColor || game.game_over()) return;
+      // Show the move that would help MateFish most — i.e. YOUR most suicidal move.
+      var res = MateFish.chooseMove(game.fen(), humanColor, { maxDepth: 2 });
+      if (res) setStatus('If you wanted to help it die, you\'d play <b>' + res.move.san + '</b>. But don\'t. 😇');
+    });
+
+    // ---- self-play & self-test share ONE game runner (playOneGame, below) ----
+    // MateFish is White (and Black too, in "mirror"). Watch mode plays ONE game
+    // animated; the self-test plays a batch at full speed. Both stop only at a real
+    // end: checkmate, stalemate, threefold, insufficient material or the 50-move
+    // rule (all via game_over), MateFish stripped below the forcing floor with no
+    // mobile pawn to promote, or the PLY_CAP safety net.
+    function aggressor(g) {
+      var ms = g.moves({ verbose: true });
+      var mate = ms.find(function (m) { return m.san.indexOf('#') >= 0; }); if (mate) return mate;
+      var chk = ms.filter(function (m) { return m.san.indexOf('+') >= 0; });
+      if (chk.length) return chk[Math.floor(Math.random() * chk.length)];
+      var cap = ms.filter(function (m) { return m.captured; });
+      if (cap.length) return cap[Math.floor(Math.random() * cap.length)];
+      return ms[Math.floor(Math.random() * ms.length)];
+    }
+
+    // Zach: plays on but NEVER delivers checkmate (like the chess.com bot). Only
+    // when EVERY legal move is mate is he forced to — that's MateFish winning.
+    function zach(g) {
+      var ms = g.moves({ verbose: true });
+      var nonMate = ms.filter(function (m) { return m.san.indexOf('#') < 0; });
+      var pool = nonMate.length ? nonMate : ms;
+      return pool[Math.floor(Math.random() * pool.length)];
+    }
+
+    // The opponent's move for a given self-play/self-test opponent, or null when
+    // the opponent is a second MateFish ("mirror").
+    function opponentMove(g, opp) {
+      if (opp === 'aggressor') return aggressor(g);
+      if (opp === 'zach') return zach(g);
+      return null; // mirror
+    }
+    function oppLabel(opp) {
+      return opp === 'aggressor' ? 'Aggressor' : opp === 'mirror' ? 'a mirror MateFish' : 'Zach';
+    }
+
+    function spButtons(running) {
+      document.getElementById('selfplay').disabled = running;
+      document.getElementById('stop').disabled = !running;
+    }
+    function stopSelfPlay() { selfPlay = false; spButtons(false); }
+
+    // WATCH: play exactly one game (the same runner the batch uses), animated.
+    async function startSelfPlay() {
+      if (selfPlay || testing) return;
+      gameId++; var myId = gameId;
+      if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
+      selfPlay = true; thinking = false; flipped = false;
+      spButtons(true);
+      var opp = document.getElementById('opponent').value;
+      var token = function () { return myId === gameId && selfPlay; };
+      setStatus('<span class="think">Watching one game: MateFish (White) vs ' + oppLabel(opp) + '…</span>');
+      try {
+        var res = await playOneGame(opp, {
+          watch: true, stepMs: 220, token: token,
+          onProgress: function (g) {
+            if (token()) setStatus('<span class="think">Watching… move ' + Math.ceil(g.history().length / 2) + '</span>');
+          }
+        });
+        if (!token()) return;                              // stopped mid-game
+        selfPlay = false; spButtons(false);
+        announceGameEnd(res ? res.game : game);
+      } catch (err) {
+        console.error('self-play failed:', err);
+        selfPlay = false; spButtons(false);
+        setStatus('Self-play errored: ' + (err && err.message || err) + ' — see console.');
+      }
+    }
+
+    // End-of-game status line, shared by watch mode.
+    function announceGameEnd(g) {
+      var moves = Math.ceil(g.history().length / 2);
+      var opp = document.getElementById('opponent').value;
+      if (g.in_checkmate()) {
+        var note = g.turn() === 'w'
+          ? 'MateFish (White) got itself checkmated — mission accomplished! 🎉'
+          : (opp === 'mirror'
+              ? 'The Black MateFish got mated — one twin won by losing! 🎉'
+              : 'MateFish accidentally mated the opponent 😳 — it is devastated.');
+        setStatus('<span class="win">Checkmate after ' + moves + ' moves.</span> ' + note);
+      } else if (g.in_stalemate()) {
+        setStatus('Stalemate after ' + moves + ' moves — no mate could be forced. Nothing happened. 😐');
+      } else if (parseInt(g.fen().split(' ')[4], 10) >= 100) {
+        setStatus('Draw by the 50-move rule after ' + moves + ' moves — 50 moves with no capture or pawn move. Nothing happened. 😐');
+      } else if (g.in_threefold_repetition()) {
+        setStatus('Draw by threefold repetition after ' + moves + ' moves. Nothing happened. 😐');
+      } else if (g.insufficient_material()) {
+        setStatus('Draw — insufficient material after ' + moves + ' moves. Nothing happened. 😐');
+      } else if (mfForceMaterial(g) < FORCE_FLOOR && !mfHasMobilePawn(g)) {
+        setStatus('Draw after ' + moves + ' moves — MateFish is stripped below forcing material with no mobile pawn to promote. Nothing happened. 😐');
+      } else {
+        setStatus('Stopped at the ' + moves + '-move safety cap. 😐');
+      }
+    }
+
+    document.getElementById('selfplay').addEventListener('click', startSelfPlay);
+    document.getElementById('stop').addEventListener('click', function () {
+      gameId++;
+      if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
+      testing = false; finishAfterGame = false;
+      selfPlay = false; spButtons(false);
+      document.getElementById('selftest').disabled = false;
+      document.getElementById('finishtest').disabled = true;
+      setStatus('Stopped after ' + Math.ceil(game.history().length / 2) + ' moves.');
+    });
+
+    // ---- self-test harness (plays a batch, writes a report file) ---------
+    // MateFish (White) plays N games vs the selected opponent, then downloads a
+    // Markdown report. Uses the SAME playOneGame runner as watch mode.
+    var testing = false;
+    var finishAfterGame = false; // set by "Finish after this game" — stop the batch cleanly
+    // Rough average of MateFish moves per game, for the time estimate. Games vary a
+    // lot (~80–200), so this is deliberately a ballpark.
+    var EST_MOVES_PER_GAME = 130;
+    // Games run to their NATURAL end — checkmate, stalemate, threefold, insufficient
+    // material, or the 50-move rule (all via game_over) — or stop once MateFish is
+    // stripped below the forcing floor with no mobile pawn. PLY_CAP is just the
+    // runaway safety net (no capture/pawn move for 50 moves ends it far sooner).
+    var PLY_CAP = 1200; // 600 moves — safety net only
+
+    // MateFish's non-king material. Once it's stripped below the floor it can no
+    // longer build a net to FORCE a self-mate — the game is a decided draw, so we
+    // stop there instead of grinding to stalemate 200 moves later.
+    var FORCE_FLOOR = 6; // < a rook+minor / a queen: no realistic forcing power left
+    function mfForceMaterial(g) {
+      var b = g.board(), V = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 }, s = 0;
+      for (var r = 0; r < 8; r++) for (var c = 0; c < 8; c++) {
+        var p = b[r][c];
+        if (p && p.color === 'w' && p.type !== 'k') s += V[p.type];
+      }
+      return s;
+    }
+    // A White pawn that can still make progress toward promotion (advance or
+    // capture forward). If MateFish has one, it can promote to a queen and regain
+    // forcing power — so it's NOT a decided draw yet even below the floor. Only
+    // STUCK pawns (all blocked) mean the game is truly drawn.
+    function mfHasMobilePawn(g) {
+      var b = g.board();
+      for (var r = 1; r < 8; r++) for (var c = 0; c < 8; c++) {
+        var p = b[r][c];
+        if (!p || p.color !== 'w' || p.type !== 'p') continue;
+        var fr = r - 1;                                     // white advances toward rank 8
+        if (!b[fr][c]) return true;                        // can push
+        if (c > 0 && b[fr][c - 1] && b[fr][c - 1].color === 'b') return true; // capture
+        if (c < 7 && b[fr][c + 1] && b[fr][c + 1].color === 'b') return true;
+      }
+      return false;
+    }
+
+    function classify(g) {
+      if (g.in_checkmate()) return g.turn() === 'w'
+        ? { result: 'MateFish CHECKMATED ✅ (goal)', mated: true }
+        : { result: 'MateFish mated the opponent ❌', mated: false };
+      if (g.in_stalemate()) return { result: 'stalemate (fail)', mated: false };
+      if (g.in_threefold_repetition()) return { result: 'draw: threefold (fail)', mated: false };
+      if (g.insufficient_material()) return { result: 'draw: material (fail)', mated: false };
+      if (g.in_draw()) return { result: 'draw: 50-move (fail)', mated: false };
+      return { result: 'unfinished @ safety cap (fail)', mated: false };
+    }
+
+    var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+    // Yield to the event loop WITHOUT setTimeout — background tabs clamp
+    // setTimeout to ~1s, which would make the self-test crawl. A MessageChannel
+    // macrotask isn't throttled, so the batch runs at full engine speed.
+    var yieldToUI = (function () {
+      var ch = new MessageChannel(), q = [];
+      ch.port1.onmessage = function () { var f = q.shift(); if (f) f(); };
+      return function () { return new Promise(function (res) { q.push(res); ch.port2.postMessage(0); }); };
+    })();
+
+    // A finished game's outcome: MateFish's stripped-no-pawn material draw, else the
+    // natural classification.
+    function resultOf(g) {
+      if (!g.game_over() && mfForceMaterial(g) < FORCE_FLOOR && !mfHasMobilePawn(g))
+        return { result: 'draw: MateFish stripped, no mobile pawn to promote (fail)', mated: false };
+      return classify(g);
+    }
+
+    // THE shared single-game runner — used by BOTH watch mode and the batch.
+    // MateFish is White (Black too, in "mirror"). Plays to a decision with the
+    // selected brain + think-time, rendering every move. `opts`: { watch, stepMs,
+    // token (keep-going?), onProgress }. Returns { result, mated, moves, announced,
+    // pgn, game } or null if cancelled.
+    async function playOneGame(opp, opts) {
+      var g = new Chess();
+      game = g; selected = null; legalForSel = []; lastMove = null; pendingPromo = null;
+      render(); renderMoves();
+      var announced = null;
+      while (!g.game_over() && g.history().length < PLY_CAP &&
+             (mfForceMaterial(g) >= FORCE_FLOOR || mfHasMobilePawn(g))) {
+        if (!opts.token()) return null;                  // cancelled
+        var mv, oMove = (g.turn() === 'b') ? opponentMove(g, opp) : null;
+        if (oMove) {
+          mv = oMove;                                    // Black: aggressor / Zach
+        } else {
+          var r = await chooseMateFishMove(g, g.turn()); // White MateFish (or Black in mirror)
+          if (!opts.token()) return null;
+          if (!r) break;
+          if (g.turn() === 'w' && r.mateIn != null && announced == null) announced = Math.ceil(r.mateIn / 2);
+          mv = r.move;
+        }
+        if (!mv) break;
+        lastMove = { from: mv.from, to: mv.to };
+        g.move(mv);
+        render(); renderMoves();
+        if (opts.onProgress) opts.onProgress(g);
+        if (opts.watch) await sleep(opts.stepMs || 220);  // animate
+        else await yieldToUI();                           // batch: paint, full speed
+      }
+      var c = resultOf(g);
+      return { result: c.result, mated: c.mated, moves: Math.ceil(g.history().length / 2),
+               announced: announced, pgn: g.pgn(), game: g };
+    }
+
+    // BATCH: play N games with playOneGame, then write the report.
+    async function runSelfTest() {
+      if (testing || selfPlay) return;
+      gameId++; var myId = gameId;
+      if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
+      testing = true; finishAfterGame = false;
+      document.getElementById('selftest').disabled = true;
+      document.getElementById('finishtest').disabled = false;
+      document.getElementById('stop').disabled = false;
+      var opp = document.getElementById('opponent').value;
+      var nGames = testGameCount();
+      var token = function () { return myId === gameId && testing; };
+      var results = [];
+
+      try {
+        for (var gi = 0; gi < nGames; gi++) {
+          if (!token()) return;                          // cancelled (hard Stop)
+          var gameNum = gi + 1;
+          var res = await playOneGame(opp, {
+            watch: false, token: token,
+            onProgress: function (g) {
+              if (token()) setStatus('<span class="think">Self-test: game ' + gameNum + '/' + nGames +
+                ' (vs ' + oppLabel(opp) + '), move ' + Math.ceil(g.history().length / 2) + '… — do not close' +
+                (finishAfterGame ? ' — finishing this game then stopping' : '') + '</span>');
+            }
+          });
+          if (!token() || !res) return;                  // cancelled mid-game
+          results.push({ n: gameNum, opp: opp, result: res.result, mated: res.mated,
+            moves: res.moves, announced: res.announced, pgn: res.pgn });
+          if (finishAfterGame) break;                    // clean stop after this game
+        }
+        if (token()) finishTest(results, opp);
+      } catch (err) {
+        console.error('self-test failed:', err);
+        setStatus('Self-test errored: ' + (err && err.message || err) + ' — see console.');
+        testing = false;
+        document.getElementById('selftest').disabled = false;
+        document.getElementById('finishtest').disabled = true;
+        document.getElementById('stop').disabled = true;
+      }
+    }
+
+    function finishTest(results, opp) {
+      testing = false;
+      finishAfterGame = false;
+      document.getElementById('selftest').disabled = false;
+      document.getElementById('finishtest').disabled = true;
+      document.getElementById('stop').disabled = true;
+      var report = buildReport(results, opp);
+      window.__lastReport = report;                // retrievable for inspection
+      var stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      var blob = new Blob([report], { type: 'text/markdown' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = 'matefish-selftest-' + stamp + '.md';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      var mated = results.filter(function (r) { return r.mated; }).length;
+      setStatus('<span class="win">Self-test done: MateFish mated in ' + mated + '/' + results.length +
+        ' games.</span> Report downloaded — give me the .md file to review.');
+    }
+
+    function buildReport(results, opp) {
+      var mated = results.filter(function (r) { return r.mated; });
+      var avgMate = mated.length ? (mated.reduce(function (s, r) { return s + r.moves; }, 0) / mated.length).toFixed(1) : '—';
+      var avgLen = results.length ? (results.reduce(function (s, r) { return s + r.moves; }, 0) / results.length).toFixed(1) : '—';
+      var ann = results.filter(function (r) { return r.announced != null; }).length;
+      var byOutcome = {};
+      results.forEach(function (r) { byOutcome[r.result] = (byOutcome[r.result] || 0) + 1; });
+
+      var L = [];
+      L.push('# MateFish self-test report');
+      L.push('');
+      var brainLabel = 'Built-in engine';
+      L.push('- **When:** ' + new Date().toString());
+      L.push('- **Brain:** ' + brainLabel + ' at **' + testTimeLabel() + '** per MateFish move (same engine + think-time as interactive/watch play — the self-test and watch mode share one game runner).');
+      L.push('- **Format:** MateFish = White, ' + results.length + ' games vs **' + oppLabel(opp) + '**' +
+        (opp === 'zach' ? ' (never mates by choice — the hard case: MateFish must FORCE the mate)' :
+         opp === 'aggressor' ? ' (plays to win, so it willingly executes MateFish)' :
+         ' (a second MateFish — both want to lose)') +
+        '. Games run to a natural end (mate / stalemate / threefold / insufficient material / 50-move rule) OR stop as a draw once MateFish is stripped below the forcing-material floor (' + FORCE_FLOOR + ' pts) with no mobile pawn to promote.');
+      L.push('- **Goal:** MateFish gets CHECKMATED. Draws/stalemates are failures.');
+      L.push('');
+      L.push('## Summary');
+      L.push('');
+      L.push('- **Forced a mate (goal): ' + mated.length + ' / ' + results.length + '**' +
+        (mated.length ? ' — avg ' + avgMate + ' moves' : ''));
+      L.push('- Avg game length: ' + avgLen + ' moves');
+      L.push('- "self-mate in N" announced: ' + ann);
+      L.push('');
+      L.push('| Outcome | Games |');
+      L.push('|---|---|');
+      Object.keys(byOutcome).sort(function (a, b) { return byOutcome[b] - byOutcome[a]; })
+        .forEach(function (k) { L.push('| ' + k + ' | ' + byOutcome[k] + ' |'); });
+      L.push('');
+      L.push('## Per-game results');
+      L.push('');
+      results.forEach(function (r) {
+        L.push('### Game ' + r.n + ' — ' + r.result + ' (' + r.moves + ' moves)');
+        if (r.announced != null) L.push('- MateFish announced **self-mate in ' + r.announced + '** during the game.');
+        L.push('');
+        L.push('```');
+        L.push(r.pgn || '(no moves)');
+        L.push('```');
+        L.push('');
+      });
+      L.push('## Notes for review');
+      L.push('- Opponent: **' + oppLabel(opp) + '**. vs Zach a draw is the expected default (he refuses to mate) and a **mate** means MateFish FORCED a self-mate; vs the Aggressor a mate is expected.');
+      L.push('- Watch for: whether it zugzwangs the enemy king, keeps its material (no sacs/trades), promotes/advances pawns, and whether long games are progress or aimless shuffling.');
+      return L.join('\n');
+    }
+
+    // ---- self-test controls: game count, think time, live time estimate -----
+    function testGameCount() {
+      var n = parseInt(document.getElementById('testgames').value, 10);
+      if (!(n >= 1)) n = 1;
+      return Math.min(100, n);
+    }
+    function testBudgetMs() {
+      return thinkTime();                                // the single shared think-time
+    }
+    function testTimeLabel() {
+      var sel = document.getElementById('thinktime');
+      return sel.options[sel.selectedIndex].text;
+    }
+    function fmtDuration(ms) {
+      var s = Math.round(ms / 1000);
+      if (s < 90) return '~' + s + ' s';
+      var m = ms / 60000;
+      if (m < 90) return '~' + m.toFixed(m < 10 ? 1 : 0) + ' min';
+      return '~' + (ms / 3600000).toFixed(1) + ' hours';
+    }
+    function updateTestEstimate() {
+      var games = testGameCount();
+      // Only MateFish's ~half of the moves cost think time; +12ms/move overhead
+      // (Zach's reply + render/yield). Zach games vary widely, so it's a ballpark.
+      var perMove = testBudgetMs() + 12;
+      var ms = games * EST_MOVES_PER_GAME * perMove;
+      document.getElementById('testestimate').innerHTML =
+        'Estimated time: <b>' + fmtDuration(ms) + '</b> for ' + games +
+        ' game' + (games === 1 ? '' : 's') + ' at ' + testTimeLabel() +
+        ' <span style="opacity:.7">(rough — Zach games vary a lot)</span>';
+    }
+    document.getElementById('testgames').addEventListener('input', updateTestEstimate);
+    document.getElementById('thinktime').addEventListener('change', updateTestEstimate);
+    updateTestEstimate();
+
+    document.getElementById('finishtest').addEventListener('click', function () {
+      if (!testing) return;
+      finishAfterGame = true;
+      document.getElementById('finishtest').disabled = true;
+      setStatus('<span class="think">Finishing the current game, then stopping — the report will cover the games played so far.</span>');
+    });
+
+    document.getElementById('selftest').addEventListener('click', runSelfTest);
+
+    render(); renderMoves();
+  })();
+  </script>
+</body>
+</html>
